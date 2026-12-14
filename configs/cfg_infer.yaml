@@ -1,0 +1,12 @@
+test_dataset:
+  noisy_dir: D:/project/dalunwen/binaural_data/small_v1/test_noisy
+  clean_dir: D:/project/dalunwen/binaural_data/small_v1/test_clean
+  meta_csv: D:/project/dalunwen/binaural_data/small_v1/test_meta.csv
+
+with_mbstoi: false
+
+network:
+  exp_path: D:/project/dalunwen/BSEtrain/exps/gtcrn_half_binaural_small_REPLACE_ME
+  config: ${network.exp_path}/config.yaml
+  checkpoint: ${network.exp_path}/checkpoints/best_model.tar
+  enh_folder: ${network.exp_path}/test_enhanced

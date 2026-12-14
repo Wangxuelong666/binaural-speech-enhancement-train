@@ -1,0 +1,15 @@
+torch>=1.11.0
+torchaudio>=0.11.0
+numpy>=1.21.0
+scipy>=1.7.0
+soundfile>=0.11.0
+h5py>=3.7.0
+omegaconf>=2.2.0
+einops>=0.6.0
+tqdm>=4.64.0
+joblib>=1.1.0
+pesq>=0.0.4
+pystoi>=0.3.3
+torch_stoi>=0.1.2
+ptflops>=0.6.9
+tensorboard>=2.10.0
