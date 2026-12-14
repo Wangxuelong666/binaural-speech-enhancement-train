@@ -220,29 +220,64 @@ def download_vctk_subset(
         print(f"  Done VCTK subset: {len(tasks)} files ready ({skipped} already existed).")
 
 
+def download_vctk_full(out_dir: Path, archive_path: Path) -> None:
+    """Download the full VCTK 0.92 zip and extract only *_mic2.flac files."""
+    print("[3/3] Downloading full VCTK 0.92 archive (~11.7 GB) and extracting *_mic2.flac...")
+    download_file(VCTK_URL, archive_path, desc="VCTK-Corpus-0.92.zip")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    extracted = 0
+    skipped = 0
+    with zipfile.ZipFile(archive_path, "r") as zf:
+        infos = [
+            info
+            for info in zf.infolist()
+            if info.filename.endswith("_mic2.flac") and "wav48_silence_trimmed/" in info.filename
+        ]
+        for info in tqdm(infos, desc="Extracting VCTK mic2"):
+            parts = info.filename.split("/")
+            dst = out_dir / parts[-2] / Path(info.filename).name
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if dst.exists() and dst.stat().st_size == info.file_size:
+                skipped += 1
+                continue
+            with open(dst, "wb") as f:
+                f.write(zf.read(info))
+            extracted += 1
+    print(f"  Done full VCTK mic2: {extracted} extracted, {skipped} skipped.")
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Download lightweight binaural raw assets.")
+    parser = argparse.ArgumentParser(description="Download binaural raw assets (subset or full).")
     parser.add_argument(
         "--raw_root",
         type=str,
         default=r"D:\project\dalunwen\binaural_data\raw",
         help="Root directory to save raw assets.",
     )
-    parser.add_argument("--num_speakers", type=int, default=12, help="Number of VCTK speakers.")
-    parser.add_argument("--utts_per_speaker", type=int, default=25, help="Utterances per VCTK speaker.")
-    parser.add_argument("--num_hrir", type=int, default=12, help="Number of HUTUBS subjects.")
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="Download full dataset: all 94 HUTUBS subjects (excl. 88/96), 5 SPIB noises, full VCTK 0.92 mic2.",
+    )
+    parser.add_argument("--num_speakers", type=int, default=12, help="Subset mode: number of VCTK speakers.")
+    parser.add_argument("--utts_per_speaker", type=int, default=25, help="Subset mode: utterances per VCTK speaker.")
+    parser.add_argument("--num_hrir", type=int, default=12, help="Subset mode: number of HUTUBS subjects.")
     args = parser.parse_args()
 
     raw_root = Path(args.raw_root)
-    hrir_ids = [i for i in range(1, 97) if i not in (88, 96)][: args.num_hrir]
+    all_valid_hrir = [i for i in range(1, 97) if i not in (88, 96)]
+    hrir_ids = all_valid_hrir if args.full else all_valid_hrir[: args.num_hrir]
 
     download_hutubs(raw_root / "hutubs_hrir", hrir_ids)
     download_spib(raw_root / "spib_noise")
-    download_vctk_subset(
-        raw_root / "vctk_mic2",
-        num_speakers=args.num_speakers,
-        utts_per_speaker=args.utts_per_speaker,
-    )
+    if args.full:
+        download_vctk_full(raw_root / "vctk_mic2", raw_root / "VCTK-Corpus-0.92.zip")
+    else:
+        download_vctk_subset(
+            raw_root / "vctk_mic2",
+            num_speakers=args.num_speakers,
+            utts_per_speaker=args.utts_per_speaker,
+        )
     print(f"\nAll raw assets downloaded to: {raw_root}")
 
 

@@ -166,9 +166,9 @@ def load_speech_segment(
         wav, sr = sf.read(str(audio_path), dtype="float64")
         if wav.ndim > 1:
             wav = wav[:, 0]
-        wav = resample_signal(wav, sr, TARGET_SR)
+        wav = resample_signal(wav, sr, TARGET_SR).astype(np.float32)
         cache[audio_path] = wav
-    wav = cache[audio_path]
+    wav = cache[audio_path].astype(np.float64)
     if len(wav) < CLIP_SAMPLES:
         return None
 
