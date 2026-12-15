@@ -80,7 +80,8 @@ trainer:
   save_checkpoint_interval: 1
   save_sample_interval: 10
   clip_grad_norm_value: 3.0
-  val_n_jobs: 4
+  val_n_jobs: 16
+  val_metric_interval: 5
   exp_path: ./exps/gtcrn_half_binaural_full
   auto_resume: true
   resume: false

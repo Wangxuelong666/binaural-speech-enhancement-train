@@ -75,7 +75,10 @@ def main():
     )
 
     model = GTCRN_Half_Binaural(**cfg_network["network_config"]).to(device)
-    checkpoint = torch.load(cfg_infer.network.checkpoint, map_location=device)
+    try:
+        checkpoint = torch.load(cfg_infer.network.checkpoint, map_location=device, weights_only=False)
+    except TypeError:
+        checkpoint = torch.load(cfg_infer.network.checkpoint, map_location=device)
     model.load_state_dict(checkpoint["model"])
     model.eval()
 

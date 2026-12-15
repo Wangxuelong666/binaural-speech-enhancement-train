@@ -54,6 +54,14 @@ def _atomic_torch_save(obj, path: str):
     os.replace(tmp, path)
 
 
+def _safe_torch_load(path: str, map_location):
+    """Compatible with both PyTorch 1.x and PyTorch 2.6+ (weights_only default change)."""
+    try:
+        return torch.load(path, map_location=map_location, weights_only=False)
+    except TypeError:
+        return torch.load(path, map_location=map_location)
+
+
 def run(rank, config, args):
     if args.world_size > 1:
         os.environ["MASTER_ADDR"] = "localhost"
@@ -149,6 +157,7 @@ class BinauralTrainer:
         self.resume = bool(tcfg.get("resume", False))
         self.auto_resume = bool(tcfg.get("auto_resume", False))
         self.val_n_jobs = int(tcfg.get("val_n_jobs", 1))
+        self.val_metric_interval = max(1, int(tcfg.get("val_metric_interval", 1)))
         self.save_sample_interval = int(tcfg.get("save_sample_interval", 5))
 
         if self.auto_resume:
@@ -205,7 +214,7 @@ class BinauralTrainer:
                 print(f"[auto_resume] No existing checkpoint in {self.checkpoint_path}, starting fresh.")
             return
 
-        checkpoint = torch.load(ckpt_path, map_location=self.device)
+        checkpoint = _safe_torch_load(ckpt_path, map_location=self.device)
         self.start_epoch = int(checkpoint["epoch"]) + 1
         self.best_score = float(checkpoint.get("best_score", -1e9))
         self.optimizer.load_state_dict(checkpoint["optimizer"])
@@ -309,7 +318,7 @@ class BinauralTrainer:
         return avg
 
     @torch.inference_mode()
-    def _validation_epoch(self, epoch):
+    def _validation_epoch(self, epoch, compute_metrics: bool = True):
         self.model.eval()
         total_loss = 0.0
         pesqs, stois, snrs, ilds, ipds = [], [], [], [], []
@@ -326,57 +335,62 @@ class BinauralTrainer:
                 loss = reduce_value(loss)
             total_loss += float(loss.item())
 
-            clean_np = clean.cpu().numpy()
-            enh_np = enhanced.cpu().numpy()
-            len_list = real_len.cpu().numpy()
+            if compute_metrics:
+                clean_np = clean.cpu().numpy()
+                enh_np = enhanced.cpu().numpy()
+                len_list = real_len.cpu().numpy()
 
-            if self.val_n_jobs > 1 or self.val_n_jobs == -1:
-                batch_metrics = Parallel(n_jobs=self.val_n_jobs)(
-                    delayed(_eval_sample)(c, e, int(L), self.sr)
-                    for c, e, L in zip(clean_np, enh_np, len_list)
+                if self.val_n_jobs > 1 or self.val_n_jobs == -1:
+                    batch_metrics = Parallel(n_jobs=self.val_n_jobs)(
+                        delayed(_eval_sample)(c, e, int(L), self.sr)
+                        for c, e, L in zip(clean_np, enh_np, len_list)
+                    )
+                else:
+                    batch_metrics = [
+                        _eval_sample(c, e, int(L), self.sr) for c, e, L in zip(clean_np, enh_np, len_list)
+                    ]
+
+                for m in batch_metrics:
+                    if m["pesq"] is not None:
+                        pesqs.append(m["pesq"])
+                    stois.append(m["stoi"])
+                    snrs.append(m["snr"])
+                    ilds.append(m["delta_ild"])
+                    ipds.append(m["delta_ipd"])
+
+                if self.rank == 0 and (epoch == 1 or epoch % self.save_sample_interval == 0) and step <= 2:
+                    noisy_path = os.path.join(self.sample_path, f"sample_{step}_noisy.wav")
+                    clean_path = os.path.join(self.sample_path, f"sample_{step}_clean.wav")
+                    enh_path = os.path.join(self.sample_path, f"sample_{step}_enh_epoch{str(epoch).zfill(3)}.wav")
+                    if not os.path.exists(noisy_path):
+                        sf.write(noisy_path, noisy[0].cpu().numpy().T, self.sr)
+                        sf.write(clean_path, clean_np[0].T, self.sr)
+                    sf.write(enh_path, enh_np[0].T, self.sr)
+
+                bar.set_description(f"val  [{epoch}/{self.epochs}]")
+                bar.set_postfix(
+                    loss=f"{total_loss/step:.3f}",
+                    pesq=f"{np.mean(pesqs) if pesqs else 0.0:.3f}",
+                    dILD=f"{np.mean(ilds):.2f}dB",
+                    dIPD=f"{np.mean(ipds):.3f}",
                 )
             else:
-                batch_metrics = [
-                    _eval_sample(c, e, int(L), self.sr) for c, e, L in zip(clean_np, enh_np, len_list)
-                ]
-
-            for m in batch_metrics:
-                if m["pesq"] is not None:
-                    pesqs.append(m["pesq"])
-                stois.append(m["stoi"])
-                snrs.append(m["snr"])
-                ilds.append(m["delta_ild"])
-                ipds.append(m["delta_ipd"])
-
-            if self.rank == 0 and (epoch == 1 or epoch % self.save_sample_interval == 0) and step <= 2:
-                noisy_path = os.path.join(self.sample_path, f"sample_{step}_noisy.wav")
-                clean_path = os.path.join(self.sample_path, f"sample_{step}_clean.wav")
-                enh_path = os.path.join(self.sample_path, f"sample_{step}_enh_epoch{str(epoch).zfill(3)}.wav")
-                if not os.path.exists(noisy_path):
-                    sf.write(noisy_path, noisy[0].cpu().numpy().T, self.sr)
-                    sf.write(clean_path, clean_np[0].T, self.sr)
-                sf.write(enh_path, enh_np[0].T, self.sr)
-
-            bar.set_description(f"val  [{epoch}/{self.epochs}]")
-            bar.set_postfix(
-                loss=f"{total_loss/step:.3f}",
-                pesq=f"{np.mean(pesqs) if pesqs else 0.0:.3f}",
-                dILD=f"{np.mean(ilds):.2f}dB",
-                dIPD=f"{np.mean(ipds):.3f}",
-            )
+                bar.set_description(f"val* [{epoch}/{self.epochs}]")
+                bar.set_postfix(loss=f"{total_loss/step:.3f}")
 
         metrics = {
             "val_loss": total_loss / max(step, 1),
-            "pesq": float(np.mean(pesqs)) if pesqs else 0.0,
-            "stoi": float(np.mean(stois)) if stois else 0.0,
-            "snr": float(np.mean(snrs)) if snrs else 0.0,
-            "delta_ild": float(np.mean(ilds)) if ilds else 0.0,
-            "delta_ipd": float(np.mean(ipds)) if ipds else 0.0,
+            "pesq": float(np.mean(pesqs)) if pesqs else None,
+            "stoi": float(np.mean(stois)) if stois else None,
+            "snr": float(np.mean(snrs)) if snrs else None,
+            "delta_ild": float(np.mean(ilds)) if ilds else None,
+            "delta_ipd": float(np.mean(ipds)) if ipds else None,
         }
 
         if self.rank == 0 and self.writer is not None:
             for k, v in metrics.items():
-                self.writer.add_scalar(f"val/{k}", v, epoch)
+                if v is not None:
+                    self.writer.add_scalar(f"val/{k}", v, epoch)
         return metrics
 
     def _append_csv(self, epoch, train_avg, val_metrics):
@@ -384,7 +398,7 @@ class BinauralTrainer:
         for k, v in train_avg.items():
             row[f"train_{k}"] = round(v, 6)
         for k, v in val_metrics.items():
-            row[f"val_{k}"] = round(v, 6)
+            row[f"val_{k}"] = "" if v is None else round(v, 6)
         write_header = not os.path.exists(self.metrics_csv)
         with open(self.metrics_csv, "a", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=list(row.keys()))
@@ -403,21 +417,31 @@ class BinauralTrainer:
                 self.train_sampler.set_epoch(epoch)
 
             train_avg = self._train_epoch(epoch)
-            val_metrics = self._validation_epoch(epoch)
+            do_metrics = (epoch == 1) or (epoch % self.val_metric_interval == 0) or (epoch == self.epochs)
+            val_metrics = self._validation_epoch(epoch, compute_metrics=do_metrics)
 
             if self.config["scheduler"]["update_interval"] == "epoch":
                 self.scheduler.step()
 
-            score = val_metrics["pesq"] - 0.05 * val_metrics["delta_ild"] - 0.2 * val_metrics["delta_ipd"]
+            if do_metrics and val_metrics["pesq"] is not None:
+                score = val_metrics["pesq"] - 0.05 * val_metrics["delta_ild"] - 0.2 * val_metrics["delta_ipd"]
+            else:
+                score = -1e9  # Do not overwrite best_model on loss-only epochs
 
             if self.rank == 0:
                 self._append_csv(epoch, train_avg, val_metrics)
-                print(
-                    f"[Epoch {epoch:03d}] train_loss={train_avg['total']:.4f} | "
-                    f"val_loss={val_metrics['val_loss']:.4f}, PESQ={val_metrics['pesq']:.3f}, "
-                    f"STOI={val_metrics['stoi']:.3f}, SNR={val_metrics['snr']:.2f}dB, "
-                    f"dILD={val_metrics['delta_ild']:.2f}dB, dIPD={val_metrics['delta_ipd']:.3f}rad"
-                )
+                if do_metrics and val_metrics["pesq"] is not None:
+                    print(
+                        f"[Epoch {epoch:03d}] train_loss={train_avg['total']:.4f} | "
+                        f"val_loss={val_metrics['val_loss']:.4f}, PESQ={val_metrics['pesq']:.3f}, "
+                        f"STOI={val_metrics['stoi']:.3f}, SNR={val_metrics['snr']:.2f}dB, "
+                        f"dILD={val_metrics['delta_ild']:.2f}dB, dIPD={val_metrics['delta_ipd']:.3f}rad"
+                    )
+                else:
+                    print(
+                        f"[Epoch {epoch:03d}] train_loss={train_avg['total']:.4f} | "
+                        f"val_loss={val_metrics['val_loss']:.4f} (metrics skipped; interval={self.val_metric_interval})"
+                    )
                 self._save_checkpoint(epoch, score, val_metrics)
 
         if self.rank == 0:
