@@ -1,7 +1,7 @@
 """
 Pure-PyTorch training script for Binaural Speech Enhancement (BSEtrain).
-Supports CPU debugging, single-GPU, and multi-GPU DDP training.
-Monitors binaural PESQ, STOI, joint SNR, Delta-ILD (dB), and wrapped Delta-IPD (rad).
+Supports CPU debugging, single-GPU, multi-GPU DDP, and automatic crash-safe resume
+(`auto_resume: true`) with atomic per-epoch checkpointing (`checkpoints/latest.tar`).
 """
 
 import argparse
@@ -48,6 +48,12 @@ def _eval_sample(clean_lr, enh_lr, real_len, sr):
     return compute_binaural_metrics(clean_lr[:, :real_len], enh_lr[:, :real_len], sr=sr, with_mbstoi=False)
 
 
+def _atomic_torch_save(obj, path: str):
+    tmp = path + ".tmp"
+    torch.save(obj, tmp)
+    os.replace(tmp, path)
+
+
 def run(rank, config, args):
     if args.world_size > 1:
         os.environ["MASTER_ADDR"] = "localhost"
@@ -57,11 +63,7 @@ def run(rank, config, args):
         dist.barrier()
 
     args.rank = rank
-    if args.use_cpu:
-        args.device = torch.device("cpu")
-    else:
-        args.device = torch.device(f"cuda:{rank}")
-
+    args.device = torch.device("cpu") if args.use_cpu else torch.device(f"cuda:{rank}")
     shuffle = False if args.world_size > 1 else True
 
     train_dataset = BinauralDataset(**config["train_dataset"])
@@ -144,19 +146,24 @@ class BinauralTrainer:
         self.epochs = int(tcfg["epochs"])
         self.save_checkpoint_interval = int(tcfg["save_checkpoint_interval"])
         self.clip_grad_norm_value = float(tcfg["clip_grad_norm_value"])
-        self.resume = bool(tcfg["resume"])
+        self.resume = bool(tcfg.get("resume", False))
+        self.auto_resume = bool(tcfg.get("auto_resume", False))
         self.val_n_jobs = int(tcfg.get("val_n_jobs", 1))
         self.save_sample_interval = int(tcfg.get("save_sample_interval", 5))
 
-        if not self.resume:
-            self.exp_path = f"{tcfg['exp_path']}_{datetime.now().strftime('%Y-%m-%d-%Hh%Mm%Ss')}"
-        else:
+        if self.auto_resume:
+            # Fixed directory so restarts after power outage always find latest.tar automatically
+            self.exp_path = str(tcfg["exp_path"])
+        elif self.resume:
             self.exp_path = f"{tcfg['exp_path']}_{tcfg['resume_datetime']}"
+        else:
+            self.exp_path = f"{tcfg['exp_path']}_{datetime.now().strftime('%Y-%m-%d-%Hh%Mm%Ss')}"
 
         self.log_path = os.path.join(self.exp_path, "logs")
         self.checkpoint_path = os.path.join(self.exp_path, "checkpoints")
         self.sample_path = os.path.join(self.exp_path, "val_samples")
         self.code_path = os.path.join(self.exp_path, "codes")
+        self.done_marker = os.path.join(self.exp_path, ".stage3_done")
 
         os.makedirs(self.log_path, exist_ok=True)
         os.makedirs(self.checkpoint_path, exist_ok=True)
@@ -179,36 +186,83 @@ class BinauralTrainer:
         self.best_score = -1e9
         self.state_dict_best = None
 
-        if self.resume:
-            self._resume_checkpoint()
+        if self.auto_resume or self.resume:
+            self._try_resume_checkpoint(required=self.resume and not self.auto_resume)
 
-    def _save_checkpoint(self, epoch, score, val_metrics):
-        model_dict = self.model.module.state_dict() if self.world_size > 1 else self.model.state_dict()
-        state_dict = {
-            "epoch": epoch,
-            "optimizer": self.optimizer.state_dict(),
-            "scheduler": self.scheduler.state_dict(),
-            "model": model_dict,
-            "val_metrics": val_metrics,
-        }
-        torch.save(state_dict, os.path.join(self.checkpoint_path, f"model_{str(epoch).zfill(3)}.tar"))
-        if score > self.best_score:
-            self.best_score = score
-            self.state_dict_best = state_dict
-            torch.save(state_dict, os.path.join(self.checkpoint_path, "best_model.tar"))
-
-    def _resume_checkpoint(self):
+    def _find_latest_checkpoint(self):
+        latest = os.path.join(self.checkpoint_path, "latest.tar")
+        if os.path.exists(latest):
+            return latest
         ckpts = sorted(glob(os.path.join(self.checkpoint_path, "model_*.tar")))
-        if not ckpts:
-            raise FileNotFoundError(f"No checkpoints found in {self.checkpoint_path}")
-        checkpoint = torch.load(ckpts[-1], map_location=self.device)
-        self.start_epoch = checkpoint["epoch"] + 1
+        return ckpts[-1] if ckpts else None
+
+    def _try_resume_checkpoint(self, required: bool = False):
+        ckpt_path = self._find_latest_checkpoint()
+        if ckpt_path is None:
+            if required:
+                raise FileNotFoundError(f"No checkpoints found in {self.checkpoint_path}")
+            if self.rank == 0:
+                print(f"[auto_resume] No existing checkpoint in {self.checkpoint_path}, starting fresh.")
+            return
+
+        checkpoint = torch.load(ckpt_path, map_location=self.device)
+        self.start_epoch = int(checkpoint["epoch"]) + 1
+        self.best_score = float(checkpoint.get("best_score", -1e9))
         self.optimizer.load_state_dict(checkpoint["optimizer"])
         self.scheduler.load_state_dict(checkpoint["scheduler"])
         if self.world_size > 1:
             self.model.module.load_state_dict(checkpoint["model"])
         else:
             self.model.load_state_dict(checkpoint["model"])
+
+        # Restore RNG states if present for reproducible continuation
+        try:
+            if "python_rng" in checkpoint:
+                random.setstate(checkpoint["python_rng"])
+            if "numpy_rng" in checkpoint:
+                np.random.set_state(checkpoint["numpy_rng"])
+            if "torch_rng" in checkpoint:
+                torch.set_rng_state(checkpoint["torch_rng"].cpu())
+            if torch.cuda.is_available() and checkpoint.get("cuda_rng") is not None:
+                torch.cuda.set_rng_state(checkpoint["cuda_rng"].cpu(), device=self.device)
+        except Exception as exc:
+            if self.rank == 0:
+                print(f"[auto_resume] Note: could not restore RNG state ({exc}), continuing.")
+
+        if self.rank == 0:
+            print(
+                f"[resume] Loaded {ckpt_path} (completed epoch {checkpoint['epoch']}, "
+                f"best_score={self.best_score:.4f}); resuming from epoch {self.start_epoch}/{self.epochs}."
+            )
+
+    def _save_checkpoint(self, epoch, score, val_metrics):
+        model_dict = self.model.module.state_dict() if self.world_size > 1 else self.model.state_dict()
+        is_best = score > self.best_score
+        if is_best:
+            self.best_score = score
+
+        state_dict = {
+            "epoch": epoch,
+            "best_score": self.best_score,
+            "optimizer": self.optimizer.state_dict(),
+            "scheduler": self.scheduler.state_dict(),
+            "model": model_dict,
+            "val_metrics": val_metrics,
+            "python_rng": random.getstate(),
+            "numpy_rng": np.random.get_state(),
+            "torch_rng": torch.get_rng_state(),
+            "cuda_rng": torch.cuda.get_rng_state(self.device) if torch.cuda.is_available() else None,
+        }
+
+        # Always atomically persist latest.tar every epoch for crash/power-outage safety
+        _atomic_torch_save(state_dict, os.path.join(self.checkpoint_path, "latest.tar"))
+
+        if epoch % self.save_checkpoint_interval == 0:
+            _atomic_torch_save(state_dict, os.path.join(self.checkpoint_path, f"model_{str(epoch).zfill(3)}.tar"))
+
+        if is_best:
+            self.state_dict_best = state_dict
+            _atomic_torch_save(state_dict, os.path.join(self.checkpoint_path, "best_model.tar"))
 
     def _train_epoch(self, epoch):
         self.model.train()
@@ -240,7 +294,7 @@ class BinauralTrainer:
             for k, v in details.items():
                 running[k] = running.get(k, 0.0) + v
 
-            bar.set_description(f"train[{epoch}/{self.epochs + self.start_epoch - 1}]")
+            bar.set_description(f"train[{epoch}/{self.epochs}]")
             bar.set_postfix(
                 loss=f"{running['total']/step:.3f}",
                 ild=f"{running.get('ild', 0.0)/step:.2f}",
@@ -294,7 +348,6 @@ class BinauralTrainer:
                 ilds.append(m["delta_ild"])
                 ipds.append(m["delta_ipd"])
 
-            # Save stereo validation samples (sf.write expects (T, 2))
             if self.rank == 0 and (epoch == 1 or epoch % self.save_sample_interval == 0) and step <= 2:
                 noisy_path = os.path.join(self.sample_path, f"sample_{step}_noisy.wav")
                 clean_path = os.path.join(self.sample_path, f"sample_{step}_clean.wav")
@@ -304,7 +357,7 @@ class BinauralTrainer:
                     sf.write(clean_path, clean_np[0].T, self.sr)
                 sf.write(enh_path, enh_np[0].T, self.sr)
 
-            bar.set_description(f"val  [{epoch}/{self.epochs + self.start_epoch - 1}]")
+            bar.set_description(f"val  [{epoch}/{self.epochs}]")
             bar.set_postfix(
                 loss=f"{total_loss/step:.3f}",
                 pesq=f"{np.mean(pesqs) if pesqs else 0.0:.3f}",
@@ -340,7 +393,12 @@ class BinauralTrainer:
             writer.writerow(row)
 
     def train(self):
-        for epoch in range(self.start_epoch, self.epochs + self.start_epoch):
+        if self.auto_resume and os.path.exists(self.done_marker) and self.start_epoch > self.epochs:
+            if self.rank == 0:
+                print(f"[auto_resume] Training already completed ({self.done_marker}), skipping.")
+            return
+
+        for epoch in range(self.start_epoch, self.epochs + 1):
             if self.train_sampler is not None:
                 self.train_sampler.set_epoch(epoch)
 
@@ -350,7 +408,6 @@ class BinauralTrainer:
             if self.config["scheduler"]["update_interval"] == "epoch":
                 self.scheduler.step()
 
-            # Selection score: reward higher PESQ while penalizing spatial cue distortion
             score = val_metrics["pesq"] - 0.05 * val_metrics["delta_ild"] - 0.2 * val_metrics["delta_ipd"]
 
             if self.rank == 0:
@@ -361,12 +418,12 @@ class BinauralTrainer:
                     f"STOI={val_metrics['stoi']:.3f}, SNR={val_metrics['snr']:.2f}dB, "
                     f"dILD={val_metrics['delta_ild']:.2f}dB, dIPD={val_metrics['delta_ipd']:.3f}rad"
                 )
-                if epoch % self.save_checkpoint_interval == 0:
-                    self._save_checkpoint(epoch, score, val_metrics)
+                self._save_checkpoint(epoch, score, val_metrics)
 
         if self.rank == 0:
             if self.writer is not None:
                 self.writer.close()
+            Path(self.done_marker).write_text(f"completed_epochs={self.epochs}\n", encoding="utf-8")
             print(f"------------ Training done! Artifacts saved in: {self.exp_path} ------------")
 
 

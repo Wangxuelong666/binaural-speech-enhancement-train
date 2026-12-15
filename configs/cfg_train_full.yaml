@@ -82,5 +82,6 @@ trainer:
   clip_grad_norm_value: 3.0
   val_n_jobs: 4
   exp_path: ./exps/gtcrn_half_binaural_full
+  auto_resume: true
   resume: false
   resume_datetime: ""
