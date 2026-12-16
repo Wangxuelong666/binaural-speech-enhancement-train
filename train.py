@@ -25,7 +25,7 @@ from dataloader import BinauralDataset
 from distributed_utils import reduce_value
 from loss_factory import build_loss
 from metrics import compute_binaural_metrics
-from models.gtcrn_half_binaural import GTCRN_Half_Binaural
+from models import build_model
 from scheduler import LinearWarmupCosineAnnealingLR as WarmupLR
 
 try:
@@ -96,7 +96,12 @@ def run(rank, config, args):
         **config["validation_dataloader"],
     )
 
-    model = GTCRN_Half_Binaural(**config["network_config"]).to(args.device)
+    net_cfg = OmegaConf.to_container(config["network_config"], resolve=True)
+    model_name = net_cfg.pop("name", "GTCRN_Half_Binaural")
+    model = build_model(model_name, **net_cfg).to(args.device)
+    if args.rank == 0:
+        n_params = sum(p.numel() for p in model.parameters())
+        print(f"[Model] {model_name} initialized ({n_params / 1e3:.2f}K params)")
     if args.world_size > 1:
         model = torch.nn.parallel.DistributedDataParallel(model, device_ids=[rank])
 
@@ -461,6 +466,10 @@ def main():
     set_seed(args.seed)
     config = OmegaConf.load(args.config)
 
+    if args.device.lower() != "cpu":
+        # Must set CUDA_VISIBLE_DEVICES BEFORE any torch.cuda.* call
+        os.environ["CUDA_VISIBLE_DEVICES"] = args.device
+
     if args.device.lower() == "cpu" or not torch.cuda.is_available():
         if args.device.lower() != "cpu" and not torch.cuda.is_available():
             print("Warning: CUDA not available, falling back to CPU.")
@@ -469,7 +478,6 @@ def main():
         run(0, config, args)
     else:
         args.use_cpu = False
-        os.environ["CUDA_VISIBLE_DEVICES"] = args.device
         args.world_size = len(args.device.split(","))
         if args.world_size > 1:
             torch.multiprocessing.spawn(run, args=(config, args), nprocs=args.world_size, join=True)

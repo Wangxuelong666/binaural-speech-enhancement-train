@@ -1,0 +1,84 @@
+network_config:
+  name: LBCCN
+  n_dft: 256
+  hop_size: 128
+  band_num: 40
+  eps: 1e-5
+
+DDP:
+  world_size: 1
+  master_port: 12363
+
+optimizer:
+  lr: 0.001
+
+scheduler:
+  kwargs:
+    warmup_steps: 2000
+    decay_until_step: 47000
+    max_lr: 1e-3
+    min_lr: 1e-5
+  update_interval: step
+
+FFT:
+  n_fft: 512
+  hop_length: 256
+  win_length: 512
+
+loss:
+  name: BinauralHybridLoss
+  n_fft: ${FFT.n_fft}
+  hop_len: ${FFT.hop_length}
+  win_len: ${FFT.win_length}
+  sr: 16000
+  compress_factor: 0.3
+  lamda_ri: 30.0
+  lamda_mag: 70.0
+  lamda_snr: 0.2
+  lamda_ild: 0.3
+  lamda_ipd: 4.0
+  lamda_stoi: 0.0
+  speech_mask_db: 20.0
+
+train_dataset:
+  noisy_dir: /mnt/data/project/wxl_project/binaural_data/full_v1/train_noisy
+  clean_dir: /mnt/data/project/wxl_project/binaural_data/full_v1/train_clean
+  fs: 16000
+  length_in_seconds: 2.0
+  num_data_tot: 40000
+  num_data_per_epoch: 10000
+  random_start_point: false
+  train: true
+
+train_dataloader:
+  batch_size: 32
+  num_workers: 4
+  drop_last: true
+  pin_memory: true
+
+validation_dataset:
+  noisy_dir: /mnt/data/project/wxl_project/binaural_data/full_v1/val_noisy
+  clean_dir: /mnt/data/project/wxl_project/binaural_data/full_v1/val_clean
+  fs: 16000
+  length_in_seconds: 2.0
+  random_start_point: false
+  train: false
+
+validation_dataloader:
+  batch_size: 32
+  num_workers: 4
+  pin_memory: true
+
+samplerate: 16000
+
+trainer:
+  epochs: 150
+  save_checkpoint_interval: 10
+  save_sample_interval: 25
+  clip_grad_norm_value: 3.0
+  val_n_jobs: 8
+  val_metric_interval: 5
+  exp_path: /mnt/data/project/wxl_project/exps/baseline_lbccn
+  auto_resume: true
+  resume: false
+  resume_datetime: ""

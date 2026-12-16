@@ -19,7 +19,7 @@ from omegaconf import OmegaConf
 from tqdm import tqdm
 
 from metrics import compute_binaural_metrics
-from models.gtcrn_half_binaural import GTCRN_Half_Binaural
+from models import build_model
 
 
 def summarize_records(records):
@@ -68,13 +68,17 @@ def main():
         return
 
     with_mbstoi = bool(cfg_infer.get("with_mbstoi", False))
+    if args.device.lower() != "cpu":
+        os.environ["CUDA_VISIBLE_DEVICES"] = args.device
     device = (
         torch.device("cpu")
         if (args.device.lower() == "cpu" or not torch.cuda.is_available())
-        else torch.device(f"cuda:{args.device}")
+        else torch.device("cuda:0")
     )
 
-    model = GTCRN_Half_Binaural(**cfg_network["network_config"]).to(device)
+    net_cfg = OmegaConf.to_container(cfg_network["network_config"], resolve=True)
+    model_name = net_cfg.pop("name", "GTCRN_Half_Binaural")
+    model = build_model(model_name, **net_cfg).to(device)
     try:
         checkpoint = torch.load(cfg_infer.network.checkpoint, map_location=device, weights_only=False)
     except TypeError:
