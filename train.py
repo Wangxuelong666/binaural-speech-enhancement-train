@@ -463,12 +463,12 @@ def main():
     parser.add_argument("--seed", type=int, default=43)
     args = parser.parse_args()
 
+    if args.device.lower() != "cpu":
+        # Must set CUDA_VISIBLE_DEVICES BEFORE set_seed() or any torch.cuda.* call
+        os.environ["CUDA_VISIBLE_DEVICES"] = args.device
+
     set_seed(args.seed)
     config = OmegaConf.load(args.config)
-
-    if args.device.lower() != "cpu":
-        # Must set CUDA_VISIBLE_DEVICES BEFORE any torch.cuda.* call
-        os.environ["CUDA_VISIBLE_DEVICES"] = args.device
 
     if args.device.lower() == "cpu" or not torch.cuda.is_available():
         if args.device.lower() != "cpu" and not torch.cuda.is_available():
