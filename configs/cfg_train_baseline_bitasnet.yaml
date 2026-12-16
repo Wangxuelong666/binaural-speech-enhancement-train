@@ -1,27 +1,29 @@
 network_config:
   name: BiTasNet
-  enc_dim: 128
-  enc_kernel: 32
-  enc_stride: 16
-  bottleneck_dim: 128
-  hidden_dim: 256
-  skip_dim: 128
-  kernel_size: 3
-  num_blocks: 6
-  num_repeats: 3
+  N_encoder_out: 64
+  kernel_size: 16
+  kernel_stride: 8
+  B: 64
+  H: 128
+  P: 3
+  X: 8
+  R: 4
+  norm_type: gLN
+  causal: false
+  mask_nonlinear: relu
 
 DDP:
   world_size: 1
   master_port: 12362
 
 optimizer:
-  lr: 0.001
+  lr: 0.0005
 
 scheduler:
   kwargs:
     warmup_steps: 2000
-    decay_until_step: 75000
-    max_lr: 1e-3
+    decay_until_step: 125000
+    max_lr: 5e-4
     min_lr: 1e-5
   update_interval: step
 
@@ -56,7 +58,7 @@ train_dataset:
   train: true
 
 train_dataloader:
-  batch_size: 16
+  batch_size: 8
   num_workers: 4
   drop_last: true
   pin_memory: true
@@ -70,14 +72,14 @@ validation_dataset:
   train: false
 
 validation_dataloader:
-  batch_size: 16
+  batch_size: 8
   num_workers: 4
   pin_memory: true
 
 samplerate: 16000
 
 trainer:
-  epochs: 120
+  epochs: 100
   save_checkpoint_interval: 10
   save_sample_interval: 25
   clip_grad_norm_value: 3.0
