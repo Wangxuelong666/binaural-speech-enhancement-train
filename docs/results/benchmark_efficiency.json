@@ -1,0 +1,254 @@
+{
+  "Baseline #1 (CRM)": {
+    "cfg": "configs/cfg_train_full.yaml",
+    "model_name": "GTCRN_Half_Binaural",
+    "params": 44118,
+    "macs_1s": {
+      "total_macs": 31115520,
+      "gmacs_per_sec": 0.03111552,
+      "mmacs_per_sec": 31.11552,
+      "breakdown_mmacs": {
+        "conv": 15.3343,
+        "linear": 2.1612,
+        "rnn": 5.8787,
+        "attn": 0.0,
+        "filterbank": 7.7414
+      }
+    },
+    "causality": {
+      "strict_causal": true,
+      "past_diff": 0.0,
+      "future_diff": 6.156985282897949
+    },
+    "cpu": {
+      "duration_s": 2.0,
+      "mean_ms": 55.747,
+      "median_ms": 55.398,
+      "rtf_1thread": 0.027699
+    },
+    "gpu": {
+      "device": "NVIDIA GeForce RTX 4090",
+      "duration_s": 2.0,
+      "mean_ms": 6.438,
+      "median_ms": 6.416,
+      "rtf_gpu": 0.003208,
+      "peak_vram_mb": 29.51
+    }
+  },
+  "Exp #2 (Cross+SC)": {
+    "cfg": "configs/cfg_train_exp2_cross_sc.yaml",
+    "model_name": "GTCRN_Half_Binaural",
+    "params": 45170,
+    "macs_1s": {
+      "total_macs": 40793328,
+      "gmacs_per_sec": 0.040793328,
+      "mmacs_per_sec": 40.793328,
+      "breakdown_mmacs": {
+        "conv": 19.5931,
+        "linear": 2.1612,
+        "rnn": 5.8787,
+        "attn": 0.0,
+        "filterbank": 13.1604
+      }
+    },
+    "causality": {
+      "strict_causal": true,
+      "past_diff": 0.0,
+      "future_diff": 6.928582191467285
+    },
+    "cpu": {
+      "duration_s": 2.0,
+      "mean_ms": 60.412,
+      "median_ms": 59.598,
+      "rtf_1thread": 0.029799
+    },
+    "gpu": {
+      "device": "NVIDIA GeForce RTX 4090",
+      "duration_s": 2.0,
+      "mean_ms": 7.134,
+      "median_ms": 7.061,
+      "rtf_gpu": 0.003531,
+      "peak_vram_mb": 30.25
+    }
+  },
+  "Exp #3 (V3 Duplex)": {
+    "cfg": "configs/cfg_train_exp3_v3.yaml",
+    "model_name": "GTCRN_Half_Binaural_V3",
+    "params": 92157,
+    "macs_1s": {
+      "total_macs": 79646976,
+      "gmacs_per_sec": 0.079646976,
+      "mmacs_per_sec": 79.646976,
+      "breakdown_mmacs": {
+        "conv": 47.6228,
+        "linear": 4.8626,
+        "rnn": 13.227,
+        "attn": 0.0,
+        "filterbank": 13.9346
+      }
+    },
+    "causality": {
+      "strict_causal": true,
+      "past_diff": 0.0,
+      "future_diff": 17.581897735595703
+    },
+    "cpu": {
+      "duration_s": 2.0,
+      "mean_ms": 76.959,
+      "median_ms": 75.517,
+      "rtf_1thread": 0.037759
+    },
+    "gpu": {
+      "device": "NVIDIA GeForce RTX 4090",
+      "duration_s": 2.0,
+      "mean_ms": 7.456,
+      "median_ms": 7.384,
+      "rtf_gpu": 0.003692,
+      "peak_vram_mb": 34.02
+    }
+  },
+  "LBCCN (Official)": {
+    "cfg": "configs/cfg_train_baseline_lbccn.yaml",
+    "model_name": "LBCCN",
+    "params": 38686,
+    "macs_1s": {
+      "total_macs": 214935120,
+      "gmacs_per_sec": 0.21493512,
+      "mmacs_per_sec": 214.93512,
+      "breakdown_mmacs": {
+        "conv": 214.9351,
+        "linear": 0.0,
+        "rnn": 0.0,
+        "attn": 0.0,
+        "filterbank": 0.0
+      }
+    },
+    "causality": {
+      "strict_causal": false,
+      "past_diff": 0.5388354063034058,
+      "future_diff": 13.514907836914062
+    },
+    "cpu": {
+      "duration_s": 2.0,
+      "mean_ms": 47.941,
+      "median_ms": 47.931,
+      "rtf_1thread": 0.023966
+    },
+    "gpu": {
+      "device": "NVIDIA GeForce RTX 4090",
+      "duration_s": 2.0,
+      "mean_ms": 10.571,
+      "median_ms": 10.536,
+      "rtf_gpu": 0.005268,
+      "peak_vram_mb": 15.3
+    }
+  },
+  "DBSEnh (Paper Re-impl)": {
+    "cfg": "configs/cfg_train_baseline_dbsenh.yaml",
+    "model_name": "DBSEnh",
+    "params": 11910285,
+    "macs_1s": {
+      "total_macs": 749145600,
+      "gmacs_per_sec": 0.7491456,
+      "mmacs_per_sec": 749.1456,
+      "breakdown_mmacs": {
+        "conv": 0.0,
+        "linear": 67.2538,
+        "rnn": 681.8918,
+        "attn": 0.0,
+        "filterbank": 0.0
+      }
+    },
+    "causality": {
+      "strict_causal": true,
+      "past_diff": 0.0,
+      "future_diff": 0.36354321241378784
+    },
+    "cpu": {
+      "duration_s": 2.0,
+      "mean_ms": 100.628,
+      "median_ms": 100.549,
+      "rtf_1thread": 0.050275
+    },
+    "gpu": {
+      "device": "NVIDIA GeForce RTX 4090",
+      "duration_s": 2.0,
+      "mean_ms": 3.92,
+      "median_ms": 3.904,
+      "rtf_gpu": 0.001952,
+      "peak_vram_mb": 100.28
+    }
+  },
+  "BiTasNet (SpeechBrain)": {
+    "cfg": "configs/cfg_train_baseline_bitasnet.yaml",
+    "model_name": "BiTasNet",
+    "params": 1143424,
+    "macs_1s": {
+      "total_macs": 2223015936,
+      "gmacs_per_sec": 2.223015936,
+      "mmacs_per_sec": 2223.015936,
+      "breakdown_mmacs": {
+        "conv": 2223.0159,
+        "linear": 0.0,
+        "rnn": 0.0,
+        "attn": 0.0,
+        "filterbank": 0.0
+      }
+    },
+    "causality": {
+      "strict_causal": false,
+      "past_diff": 1.0993274450302124,
+      "future_diff": 7.78397274017334
+    },
+    "cpu": {
+      "duration_s": 2.0,
+      "mean_ms": 324.019,
+      "median_ms": 323.995,
+      "rtf_1thread": 0.161998
+    },
+    "gpu": {
+      "device": "NVIDIA GeForce RTX 4090",
+      "duration_s": 2.0,
+      "mean_ms": 23.627,
+      "median_ms": 23.594,
+      "rtf_gpu": 0.011797,
+      "peak_vram_mb": 33.46
+    }
+  },
+  "BCCTN (Official)": {
+    "cfg": "configs/cfg_train_baseline_bcctn.yaml",
+    "model_name": "BCCTN",
+    "params": 12136088,
+    "macs_1s": {
+      "total_macs": 11271118848,
+      "gmacs_per_sec": 11.271118848,
+      "mmacs_per_sec": 11271.118848,
+      "breakdown_mmacs": {
+        "conv": 7540.4083,
+        "linear": 700.4488,
+        "rnn": 0.0,
+        "attn": 3030.2618,
+        "filterbank": 0.0
+      }
+    },
+    "causality": {
+      "strict_causal": false,
+      "past_diff": 7.925927639007568e-05,
+      "future_diff": 2.8250980377197266
+    },
+    "cpu": {
+      "duration_s": 2.0,
+      "mean_ms": 534.266,
+      "median_ms": 530.804,
+      "rtf_1thread": 0.265402
+    },
+    "gpu": {
+      "device": "NVIDIA GeForce RTX 4090",
+      "duration_s": 2.0,
+      "mean_ms": 14.231,
+      "median_ms": 13.993,
+      "rtf_gpu": 0.006997,
+      "peak_vram_mb": 107.06
+    }
+  }
+}
